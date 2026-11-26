@@ -9,7 +9,7 @@ from flask import Blueprint, jsonify, render_template, request, send_file, url_f
 from image_lab import create_app as preparation_app
 from image_lab.validation import Invalid, choice, integer, object_value
 
-from . import analysis, demo, exports, geometry, photo
+from . import analysis, demo, exports, geometry, grain, photo
 from .store import SIDES, Cards
 
 
@@ -75,12 +75,13 @@ def create_app(directory=None):
     def measurement(key):
         card, images = sources(key)
         result, _ = analysis.report(images, card["settings"])
-        try:
-            geometry.resolve_cut(card["settings"], geometry.sizes(card))
-            cut_ready = True
-        except Invalid:
-            cut_ready = False
+        cut_ready = geometry.cut_ready(card["settings"], geometry.sizes(card))
         return jsonify(revision=card["revision"], cut_ready=cut_ready, **result)
+
+    @api.post("/cards/<key>/grain-search")
+    def grain_search(key):
+        card, images = sources(key)
+        return jsonify(revision=card["revision"], **grain.search(images, card["settings"]))
 
     @api.get("/cards/<key>/probe")
     def probe(key):
@@ -110,7 +111,9 @@ def create_app(directory=None):
     def proof(key):
         card, images = sources(key)
         metrics, masks = analysis.report(images, card["settings"])
-        return download(exports.proof(images, card["settings"], metrics, masks), "image/png", "inkstencil-proof.png")
+        return download(exports.proof(images, card["settings"], metrics, masks,
+                                      geometry.sizes(card)),
+                        "image/png", "inkstencil-proof.png")
 
     @api.get("/cards/<key>/export/observation.zip")
     def receipt(key):

@@ -5,6 +5,7 @@ const settingsForm = $("settings");
 const sides = ["reference", "impression"];
 const boxes = ["box", "paper_reference", "paper_impression", "cut"];
 const scalars = ["dx", "dy", "row", "scale", "ink_threshold"];
+const grainScalars = ["grain_angle"];
 const edges = ["left", "top", "right", "bottom"];
 const statuses = {
   both_ink: "均有墨", both_paper: "均为纸底", loss: "缺印", gain: "溢墨", unobserved: "缺证"
@@ -19,6 +20,8 @@ let lastPoint = null;
 let probeRun = 0;
 let mapRun = 0;
 let work = false;
+let grainResult = null;
+let grainChoice = null;
 
 async function api(path, options) {
   const response = await fetch("/inkstencil" + path, options);
@@ -73,6 +76,8 @@ async function updateList() {
 function configure() {
   settingsForm.elements.cardName.value = card.name;
   for (const key of scalars) settingsForm.elements[key].value = card.settings[key];
+  for (const key of grainScalars) settingsForm.elements[key].value = card.settings[key];
+  settingsForm.elements.cut_mode.value = card.settings.cut_mode || "manual";
   for (const box of boxes) {
     for (const edge of edges) settingsForm.elements[box + "-" + edge].value = card.settings[box][edge];
   }
@@ -81,16 +86,22 @@ function configure() {
   $("card-title").textContent = card.name;
   $("card-kind").textContent = card.synthetic ? "合成练习" : "印样卡";
   $("revision").textContent = "保存版本 " + card.revision;
+  grainResult = null;
+  grainChoice = null;
+  $("grain-panel").hidden = true;
 }
 
 function readSettings() {
   const settings = {};
   for (const name of scalars) settings[name] = settingsForm.elements[name].valueAsNumber;
+  for (const name of grainScalars) settings[name] = settingsForm.elements[name].valueAsNumber;
+  settings.cut_mode = settingsForm.elements.cut_mode.value;
   for (const box of boxes) {
     settings[box] = Object.fromEntries(edges.map((edge) => [
       edge, settingsForm.elements[box + "-" + edge].valueAsNumber
     ]));
   }
+  settings.grain_window = card?.settings?.grain_window ?? null;
   return settings;
 }
 
@@ -123,6 +134,38 @@ function cross(ctx, point, color) {
   ctx.stroke();
 }
 
+function polygonOutline(ctx, polygon, color) {
+  if (!polygon || polygon.length < 3) return;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([9, 5]);
+  ctx.beginPath();
+  ctx.moveTo(polygon[0][0], polygon[0][1]);
+  for (let i = 1; i < polygon.length; i++) ctx.lineTo(polygon[i][0], polygon[i][1]);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function grainPolygon(settings) {
+  const window = settings.grain_window;
+  if (settings.cut_mode !== "grain" || !window) return null;
+  // Rebuild the polygon from the saved center, angle and cut-box size.
+  const width = settings.cut.right - settings.cut.left;
+  const height = settings.cut.bottom - settings.cut.top;
+  const theta = window.angle * Math.PI / 180;
+  const ux = Math.cos(theta), uy = Math.sin(theta);
+  const vx = -uy, vy = ux;
+  const hx = width / 2, hy = height / 2;
+  const cx = window.center_x, cy = window.center_y;
+  return [
+    [cx - hx * ux - hy * vx, cy - hx * uy - hy * vy],
+    [cx + hx * ux - hy * vx, cy + hx * uy - hy * vy],
+    [cx + hx * ux + hy * vx, cy + hx * uy + hy * vy],
+    [cx - hx * ux + hy * vx, cy - hx * uy + hy * vy]
+  ];
+}
+
 function paint() {
   if (!card) return;
   const saved = card.settings;
@@ -141,6 +184,10 @@ function paint() {
     const dy = isReference ? 0 : saved.dy;
     outline(ctx, shift(saved.box, dx, dy), "#8e412e");
     outline(ctx, shift(saved.cut, dx, dy), "#357a6d", true);
+    const knife = grainPolygon(saved);
+    if (knife) polygonOutline(ctx, knife.map(([x, y]) => [x + dx, y + dy]), "#e8c15f");
+    const preview = grainChoicePolygon();
+    if (preview) polygonOutline(ctx, preview.map(([x, y]) => [x + dx, y + dy]), "#f0d28a");
     outline(ctx, saved["paper_" + side], "#5f6da3", true);
     const y = saved.row + dy + .5;
     ctx.strokeStyle = "#ba654d";
@@ -152,6 +199,11 @@ function paint() {
     cross(ctx, lastPoint?.[side], "#fcf6dc");
     if (pick?.side === side) cross(ctx, pick, "#eab151");
   }
+}
+
+function grainChoicePolygon() {
+  if (!grainResult || !grainChoice) return null;
+  return grainChoice.polygon;
 }
 
 function drawChart(rows) {
@@ -227,9 +279,17 @@ function renderMeasurement() {
   const cut = card.settings.cut;
   const scale = card.settings.scale;
   const mm = (length) => Number((length * scale).toFixed(3));
-  $("cut-note").textContent = measure.cut_ready ?
-    "裁样 " + mm(cut.right - cut.left) + " × " + mm(cut.bottom - cut.top) + " mm" :
-    "裁样框跨出留样原片";
+  if (card.settings.cut_mode === "grain" && card.settings.grain_window) {
+    const gw = card.settings.grain_window;
+    $("cut-note").textContent = measure.cut_ready ?
+      "纸纹斜窗 " + mm(gw.width) + " × " + mm(gw.height) + " mm · 方向 " + gw.angle +
+      "° · 下载为两张顺刀线旋正、同宽高的图片" :
+      "纸纹窗无效，请重新寻窗或切回手填裁样";
+  } else {
+    $("cut-note").textContent = measure.cut_ready ?
+      "手填裁样 " + mm(cut.right - cut.left) + " × " + mm(cut.bottom - cut.top) + " mm" :
+      "裁样框跨出留样原片";
+  }
   for (const link of document.querySelectorAll("[data-export]")) {
     const enabled = link.dataset.export !== "cut.zip" || measure.cut_ready;
     link.setAttribute("aria-disabled", String(!enabled));
@@ -366,6 +426,101 @@ async function handlePhoto(event, side) {
   }
   paint();
 }
+
+function describeGrain(entry, recommended) {
+  return (recommended ? "推荐窗" : "备选窗") +
+    " · 整笔 " + entry.intact_strokes + " 笔 · 窗边切断 " + entry.cut_strokes +
+    " 笔 · 缺印 " + entry.loss_pixels.toLocaleString("zh-CN") + " px（" +
+    entry.loss_area_mm2.toLocaleString("zh-CN") + " mm²）";
+}
+
+function renderGrain(result) {
+  grainResult = result;
+  grainChoice = result.recommended;
+  $("grain-panel").hidden = false;
+  const total = result.total_strokes;
+  const rec = result.recommended;
+  $("grain-summary").textContent =
+    "纸纹 " + result.angle + "° · 窗宽高 " + result.window_width + "×" + result.window_height +
+    " px · 共扫描 " + result.candidate_count.toLocaleString("zh-CN") + " 个位置、图中连通着墨 " +
+    total + " 笔。推荐窗留下整笔 " + rec.intact_strokes + " 笔，窗边切断 " + rec.cut_strokes +
+    " 笔，窗内缺印 " + rec.loss_pixels.toLocaleString("zh-CN") + " px（" +
+    rec.loss_area_mm2.toLocaleString("zh-CN") + " mm²）。";
+  const choices = $("grain-choices");
+  choices.replaceChildren();
+  const entries = [["recommended", result.recommended, true],
+                   ...result.alternatives.map((entry) => ["alternative", entry, false])];
+  for (const [kind, entry, recommended] of entries) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "grain-choice" + (recommended ? " selected" : "");
+    button.dataset.kind = kind;
+    button.textContent = describeGrain(entry, recommended);
+    button.addEventListener("click", () => {
+      grainChoice = entry;
+      for (const el of choices.querySelectorAll(".grain-choice")) el.classList.remove("selected");
+      button.classList.add("selected");
+      paint();
+    });
+    choices.append(button);
+  }
+  paint();
+}
+
+async function grainSearch() {
+  // Persist current form values first so the search uses the latest angle,
+  // cut size, threshold and displacement without a separate manual save.  A
+  // search itself never adopts a window, so keep any stale grain window from
+  // blocking the measurement while the user is still choosing a position.
+  const settings = readSettings();
+  settings.cut_mode = "manual";
+  const payload = { settings, name: settingsForm.elements.cardName.value,
+                    revision: card.revision };
+  card = await api("/cards/" + card.id, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+  });
+  configure();
+  settingsForm.elements.cut_mode.value = "manual";
+  try {
+    const result = await api(cardURL("/grain-search", {}), { method: "POST" });
+    renderGrain(result);
+    notice("寻窗完成：已在检查框内按纸纹方向扫描全部可落窗位置。");
+  } catch (error) {
+    $("grain-panel").hidden = true;
+    throw error;
+  }
+}
+
+async function adoptGrain() {
+  if (!grainResult || !grainChoice) return;
+  const settings = readSettings();
+  settings.cut_mode = "grain";
+  settings.grain_window = {
+    center_x: grainChoice.center.x, center_y: grainChoice.center.y,
+    angle: grainResult.angle,
+    width: grainResult.window_width, height: grainResult.window_height
+  };
+  const payload = { settings, name: settingsForm.elements.cardName.value, revision: card.revision };
+  card = await api("/cards/" + card.id, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+  });
+  configure();
+  await Promise.all([loadMeasurement(), updateList()]);
+  notice("已采用纸纹窗，刀线显示在两张原片上，可直接下载顺刀线旋正的裁样。");
+}
+
+function clearGrain() {
+  settingsForm.elements.cut_mode.value = "manual";
+  grainResult = null;
+  grainChoice = null;
+  $("grain-panel").hidden = true;
+  paint();
+  notice("已切回手填横平竖直裁样，保存后生效。");
+}
+
+$("grain-search").addEventListener("click", () => run(grainSearch));
+$("grain-adopt").addEventListener("click", () => run(adoptGrain));
+$("grain-clear").addEventListener("click", clearGrain);
 
 $("show-map").addEventListener("change", () => refreshMap().catch((error) => notice(error.message, true)));
 $("click-mode").addEventListener("change", () => {

@@ -8,7 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import numpy as np
 from PIL import Image, ImageDraw
 
-from . import geometry
+from . import geometry, grain
 from .photo import png
 from .store import SIDES
 
@@ -42,7 +42,7 @@ def marked_image(reference, paired, masks):
     return png(Image.fromarray(layer))
 
 
-def proof(images, settings, metrics, masks):
+def proof(images, settings, metrics, masks, source_sizes=None):
     ref = Image.open(BytesIO(marked_image(images["reference"], metrics["overlap"], masks)))
     impression = Image.fromarray(images["impression"])
     margin, header, footer = 14, 40, 49
@@ -51,6 +51,9 @@ def proof(images, settings, metrics, masks):
     paper = Image.new("RGB", (width, height), "#151e2c")
     draw = ImageDraw.Draw(paper)
     origin = {"reference": (margin, header), "impression": (ref.width + 2 * margin, header)}
+    grain_polygon = None
+    if settings.get("cut_mode") == "grain" and settings.get("grain_window") and source_sizes:
+        grain_polygon = grain.resolve_grain(settings, source_sizes)["polygon"]
     for side, image in zip(SIDES, (ref, impression)):
         x, y = origin[side]
         paper.paste(image, (x, y))
@@ -67,6 +70,12 @@ def proof(images, settings, metrics, masks):
             if frame is not None:
                 draw.rectangle((frame[0] + x, frame[1] + y, frame[2] + x, frame[3] + y),
                                outline=color, width=2)
+        if grain_polygon is not None:
+            offset_x = settings["dx"] if side == "impression" else 0
+            offset_y = settings["dy"] if side == "impression" else 0
+            points = [(px + offset_x + x, py + offset_y + y)
+                      for px, py in grain_polygon]
+            draw.line(points + [points[0]], fill="#e8c15f", width=2)
         if 0 <= current_row < image.height:
             draw.line((x, y + current_row, x + image.width - 1, y + current_row), fill="#dc8968")
     stats = metrics["coverage"]
@@ -86,24 +95,49 @@ def clipped_rectangle(bounds, size):
 def receipt(card, originals, images, metrics, masks):
     output = BytesIO()
     summary = {name: value for name, value in metrics.items() if name != "profile"}
+    source_sizes = geometry.sizes(card)
     with ZipFile(output, "w", ZIP_DEFLATED) as stream:
         for side, data in originals.items():
             stream.writestr(f"{side}.png", data)
         stream.writestr("reading.json", json.dumps({"card": card, **summary}, ensure_ascii=False, indent=2))
         stream.writestr("source-line.csv", line_csv(metrics))
-        stream.writestr("comparison-proof.png", proof(images, card["settings"], metrics, masks))
+        stream.writestr("comparison-proof.png",
+                        proof(images, card["settings"], metrics, masks, source_sizes))
     return output.getvalue()
 
 
 def paired_cut(images, card):
     settings = card["settings"]
-    a, b = geometry.resolve_cut(settings, geometry.sizes(card))
+    source_sizes = geometry.sizes(card)
     buffers = BytesIO()
     with ZipFile(buffers, "w", ZIP_DEFLATED) as stream:
-        for side, bounds in zip(SIDES, (a, b)):
-            crop = Image.fromarray(images[side][geometry.box_slice(bounds)])
-            stream.writestr(f"{side}-cut.png", png(crop))
-        size_mm = [(a["right"] - a["left"]) * settings["scale"], (a["bottom"] - a["top"]) * settings["scale"]]
-        stream.writestr("cut.json", json.dumps({"revision": card["revision"], "reference": a, "impression": b,
-                                               "size_mm": size_mm}, indent=2))
+        if settings.get("cut_mode") == "grain":
+            resolved = geometry.resolve_cut(settings, source_sizes)
+            cx, cy = resolved["center"]
+            angle, width, height = resolved["angle"], resolved["width"], resolved["height"]
+            for side in SIDES:
+                offset_x = settings["dx"] if side == "impression" else 0
+                offset_y = settings["dy"] if side == "impression" else 0
+                sample = grain.rotated_cut(images[side], (cx + offset_x, cy + offset_y),
+                                           angle, width, height)
+                stream.writestr(f"{side}-cut.png", png(Image.fromarray(sample)))
+            size_mm = [width * settings["scale"], height * settings["scale"]]
+            cut_json = {"revision": card["revision"], "mode": "grain",
+                        "center": {"x": cx, "y": cy}, "angle_deg": angle,
+                        "reference_polygon": [[round(x, 3), round(y, 3)]
+                                              for x, y in resolved["polygon"]],
+                        "impression_polygon": [[round(x + settings["dx"], 3),
+                                                round(y + settings["dy"], 3)]
+                                               for x, y in resolved["polygon"]],
+                        "size_mm": size_mm}
+        else:
+            a, b = geometry.resolve_cut(settings, source_sizes)
+            for side, bounds in zip(SIDES, (a, b)):
+                crop = Image.fromarray(images[side][geometry.box_slice(bounds)])
+                stream.writestr(f"{side}-cut.png", png(crop))
+            size_mm = [(a["right"] - a["left"]) * settings["scale"],
+                       (a["bottom"] - a["top"]) * settings["scale"]]
+            cut_json = {"revision": card["revision"], "mode": "manual",
+                        "reference": a, "impression": b, "size_mm": size_mm}
+        stream.writestr("cut.json", json.dumps(cut_json, indent=2))
     return buffers.getvalue()

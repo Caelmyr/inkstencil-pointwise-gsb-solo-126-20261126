@@ -66,6 +66,13 @@ figcaption span { color: var(--muted); text-align: right; overflow-wrap: anywher
 .workspace { display: grid; grid-template-columns: minmax(310px,.94fr) minmax(400px,1.3fr); gap: 13px; margin-top: 13px; align-items: start; }
 .settings-inner,.measure-inner { padding: 13px 16px 14px; }
 .main-fields { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin: 10px 0; }
+.grain-fields { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; padding: 10px 0 8px; border-top: 1px solid var(--line); }
+.grain-fields .compact input[type=number] { max-width: 92px; }
+.grain-fields button { min-height: 34px; }
+.grain-panel { background: var(--field); border: 1px solid var(--line); border-radius: 9px; padding: 10px 11px; margin: 4px 0 10px; }
+.grain-choices { display: grid; gap: 6px; margin: 9px 0; }
+.grain-choice { justify-content: flex-start; text-align: left; font-size: .77rem; padding: 7px 10px; border-style: dashed; }
+.grain-choice.selected { border-color: var(--clay); background: #3a332c; color: #ffd9c2; }
 details { border-top: 1px solid var(--line); }
 summary { cursor: pointer; padding: 9px 0; font-size: .86rem; }
 .box-fields { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 7px; margin: 0 0 12px; }

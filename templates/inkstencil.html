@@ -79,6 +79,24 @@
             <label>{{label}}<input name="{{key}}" type="number" step="{{step}}" required></label>
             {% endfor %}
           </div>
+          <div class="grain-fields">
+            <label class="compact">裁样方式
+              <select name="cut_mode">
+                <option value="manual">手填横平竖直裁样</option>
+                <option value="grain">沿纸纹方向斜窗</option>
+              </select>
+            </label>
+            <label class="compact">纸纹方向 (°)<input name="grain_angle" type="number" step="0.1" min="-90" max="90" required></label>
+            <button id="grain-search" type="button" class="primary">按纸纹寻窗</button>
+          </div>
+          <div id="grain-panel" class="grain-panel" hidden>
+            <p id="grain-summary" class="field-note"></p>
+            <div id="grain-choices" class="grain-choices"></div>
+            <div class="actions">
+              <button id="grain-adopt" type="button">采用推荐窗</button>
+              <button id="grain-clear" type="button">清除斜窗，回到手填</button>
+            </div>
+          </div>
           {% for key,label,opened in [('box','检查框',true),('paper_reference','参考纸底',false),('paper_impression','留样纸底',false),('cut','裁样框',true)] %}
           <details {% if opened %}open{% endif %}>
             <summary>{{label}}</summary>
