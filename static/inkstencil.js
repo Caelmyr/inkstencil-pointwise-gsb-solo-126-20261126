@@ -18,6 +18,10 @@ let pick = null;
 let lastPoint = null;
 let probeRun = 0;
 let mapRun = 0;
+let stripeRun = 0;
+let stripeBundle = null;
+let stripeAdopted = null;
+let stripeResult = null;
 let work = false;
 
 async function api(path, options) {
@@ -72,7 +76,10 @@ async function updateList() {
 
 function configure() {
   settingsForm.elements.cardName.value = card.name;
-  for (const key of scalars) settingsForm.elements[key].value = card.settings[key];
+  for (const key of scalars) {
+    const value = card.settings[key];
+    settingsForm.elements[key].value = value == null ? "" : value;
+  }
   for (const box of boxes) {
     for (const edge of edges) settingsForm.elements[box + "-" + edge].value = card.settings[box][edge];
   }
@@ -96,6 +103,18 @@ function readSettings() {
 
 function shift(box, dx, dy) {
   return { left: box.left + dx, right: box.right + dx, top: box.top + dy, bottom: box.bottom + dy };
+}
+
+function sameBox(a, b) {
+  return !!a && !!b && edges.every((edge) => a[edge] === b[edge]);
+}
+
+function geometryContains(box, x, y) {
+  return !!box && x >= box.left && x < box.right && y >= box.top && y < box.bottom;
+}
+
+function currentFormBoxMatchesSaved() {
+  return sameBox(readSettings().box, card?.settings.box);
 }
 
 function outline(ctx, box, color, dashed = false) {
@@ -149,6 +168,7 @@ function paint() {
     ctx.moveTo(Math.max(0, saved.box.left + dx), y);
     ctx.lineTo(Math.min(canvas.width, saved.box.right + dx), y);
     ctx.stroke();
+    if (isReference) drawStripeOverlay(ctx);
     cross(ctx, lastPoint?.[side], "#fcf6dc");
     if (pick?.side === side) cross(ctx, pick, "#eab151");
   }
@@ -238,6 +258,204 @@ function renderMeasurement() {
   }
 }
 
+function formatMM(value) {
+  if (value == null || !Number.isFinite(value)) return "留空";
+  return Number(value).toFixed(3);
+}
+
+function renderStripeBundle() {
+  const summary = $("stripe-summary");
+  const button = $("stripe-adopt");
+  const lineBox = $("stripe-lines");
+  if (!stripeBundle) {
+    button.disabled = true;
+    lineBox.replaceChildren();
+    return;
+  }
+  const adopted = stripeAdopted?.revision === stripeBundle.revision &&
+    stripeAdopted?.angle_deg === stripeBundle.angle_deg;
+  summary.textContent = (adopted ? "已采用 · " : "候选方向，待确认 · ") + stripeBundle.summary;
+  button.disabled = false;
+  button.textContent = adopted ? "已确认采用（可再次确认）" : "确认并采用此方向";
+  lineBox.replaceChildren();
+  for (const line of stripeBundle.lines) {
+    const chip = document.createElement("span");
+    chip.className = "stripe-chip " + (line.included ? "included" : "excluded");
+    chip.dataset.lineId = line.id;
+    chip.dataset.included = String(line.included);
+    chip.title = line.reason;
+    chip.textContent = line.id + (line.included ? " ✓" : " —");
+    lineBox.append(chip);
+  }
+}
+
+async function refreshStripeBundle() {
+  stripeBundle = null;
+  renderStripeBundle();
+  try {
+    stripeBundle = await api(cardURL("/stripe-bundle"));
+  } catch (error) {
+    stripeBundle = null;
+    $("stripe-summary").textContent = "尚未选出可采用的墨条束：" + error.message;
+  }
+  renderStripeBundle();
+  paint();
+  return stripeBundle;
+}
+
+async function ensureStripeAdopted(useOriginalEntry = true) {
+  if (!currentFormBoxMatchesSaved()) {
+    throw new Error("检查框有未保存改动；请先「保存并测读」，再用新框选束确认。");
+  }
+  if (!stripeBundle) await refreshStripeBundle();
+  if (!stripeBundle) throw new Error("当前检查框内没有可采用的墨条束。");
+  stripeAdopted = stripeBundle;
+  $("stripe-enabled").checked = true;
+  $("click-mode").value = useOriginalEntry ? "row" : "stripe";
+  $("gesture").textContent = "已采用 " + stripeBundle.angle_deg.toFixed(1) +
+    "° 墨条束。请用「取横截线」在参考原照当前检查框内点一下；取消勾选或点「切回普通原行」可恢复普通原行。";
+  renderStripeBundle();
+  paint();
+}
+
+function ordinaryRowMode() {
+  $("stripe-enabled").checked = false;
+  $("click-mode").value = "row";
+  $("gesture").textContent = "已切回普通水平原行；点击参考原片填写 Y，保存并测读后生效。";
+  paint();
+}
+
+function renderStripeResult() {
+  if (!stripeResult) return;
+  $("stripe-result").textContent = stripeResult.summary;
+  const list = $("stripe-measurements");
+  list.replaceChildren();
+  const crossingByIndex = new Map((stripeResult.crossings || stripeResult.measurements || [])
+    .map((item) => [item.index, item]));
+  for (const item of stripeResult.line_results || []) {
+    const crossing = crossingByIndex.get(item.crossing_index);
+    const row = document.createElement("li");
+    row.className = "stripe-measurement " + item.status;
+    row.dataset.lineId = item.line_id;
+    row.dataset.status = item.status;
+    row.dataset.widthMm = item.width_mm ?? "";
+    row.dataset.pitchMm = item.pitch_to_next_mm ?? "";
+    row.dataset.openingMm = item.opening_mm ?? "";
+    row.dataset.widthPx = item.width_px ?? "";
+    const width = item.width_mm == null ? "宽留空" :
+      "宽 " + formatMM(item.width_mm) + " mm（" + item.width_px + " px）";
+    const pitch = item.pitch_to_next_mm == null ? "下一节距留空" :
+      "到 " + item.next_line_id + " 节距 " + formatMM(item.pitch_to_next_mm) +
+      " mm（" + item.pitch_to_next_px + " px）";
+    const opening = item.opening_mm == null ? "" :
+      " · 净开口 " + formatMM(item.opening_mm) + " mm";
+    let sides = "";
+    if (item.status === "measured" && crossing?.left && crossing?.right) {
+      sides = " · 两侧 (" + crossing.left.x + "," + crossing.left.y + ")/(" +
+        crossing.right.x + "," + crossing.right.y + ")";
+    }
+    row.textContent = item.line_id + " · " + width + " · " + pitch + opening +
+      " · " + item.reason + sides;
+    list.append(row);
+  }
+}
+
+async function measureStripe(x, y) {
+  if (!stripeAdopted || !$("stripe-enabled").checked) {
+    await ensureStripeAdopted($("click-mode").value !== "stripe");
+  }
+  if (!currentFormBoxMatchesSaved()) {
+    throw new Error("检查框已改动；请先保存并用新框重新选束确认。");
+  }
+  const token = ++stripeRun;
+  const data = await api(cardURL("/stripe-measure", {
+    x, y, angle: stripeAdopted.angle_deg
+  }));
+  if (token !== stripeRun || data.revision !== card.revision) return;
+  stripeResult = data;
+  $("probe-x").value = x;
+  $("probe-y").value = y;
+  renderStripeResult();
+  paint();
+}
+
+function stripeLabel(ctx, text, x, y, color = "#f7e7b5") {
+  const fontSize = Math.max(13, Math.round(ctx.canvas.width / 48));
+  ctx.font = "700 " + fontSize + "px system-ui, sans-serif";
+  const metrics = ctx.measureText(text);
+  const pad = Math.max(4, fontSize * .35);
+  ctx.fillStyle = "rgba(18,22,24,.82)";
+  ctx.fillRect(x - metrics.width / 2 - pad, y - fontSize * .75,
+               metrics.width + pad * 2, fontSize * 1.25);
+  ctx.fillStyle = color;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x, y);
+}
+
+function drawStripeOverlay(ctx) {
+  if (!$("stripe-enabled").checked || !stripeAdopted) return;
+  const plan = stripeAdopted;
+  ctx.save();
+  ctx.lineCap = "round";
+  for (const line of plan.lines || []) {
+    if (!line.included) continue;
+    ctx.strokeStyle = "rgba(133,188,193,.42)";
+    ctx.lineWidth = Math.max(1.2, ctx.canvas.width / 650);
+    for (const segment of line.segments || []) {
+      ctx.beginPath();
+      ctx.moveTo(segment.start.x + .5, segment.start.y + .5);
+      ctx.lineTo(segment.end.x + .5, segment.end.y + .5);
+      ctx.stroke();
+    }
+  }
+  if (stripeResult && stripeResult.bundle?.angle_deg === plan.angle_deg) {
+    const transect = stripeResult.transect;
+    ctx.strokeStyle = "rgba(247,225,150,.9)";
+    ctx.lineWidth = Math.max(1.5, ctx.canvas.width / 520);
+    ctx.setLineDash([10, 7]);
+    ctx.beginPath();
+    ctx.moveTo(transect.start.x + .5, transect.start.y + .5);
+    ctx.lineTo(transect.end.x + .5, transect.end.y + .5);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const radius = Math.max(4.5, ctx.canvas.width / 150);
+    for (const item of stripeResult.measurements || []) {
+      if (item.status === "measured") {
+        ctx.strokeStyle = "rgba(230,169,136,.72)";
+        ctx.lineWidth = Math.max(3, ctx.canvas.width / 260);
+        ctx.beginPath();
+        ctx.moveTo(item.left.x, item.left.y);
+        ctx.lineTo(item.right.x, item.right.y);
+        ctx.stroke();
+        for (const side of [item.left, item.right]) {
+          ctx.beginPath();
+          ctx.arc(side.x, side.y, radius, 0, Math.PI * 2);
+          ctx.fillStyle = "#fcf6dc";
+          ctx.fill();
+          ctx.lineWidth = Math.max(2, ctx.canvas.width / 500);
+          ctx.strokeStyle = "#7b2f24";
+          ctx.stroke();
+        }
+        stripeLabel(ctx, (item.width_mm ?? 0).toFixed(2),
+                    item.center.x, item.center.y - radius * 2.2);
+      } else if (item.center) {
+        const { x, y } = item.center;
+        ctx.strokeStyle = "#ff8b7d";
+        ctx.lineWidth = Math.max(2.5, ctx.canvas.width / 430);
+        ctx.beginPath();
+        ctx.moveTo(x - radius, y - radius);
+        ctx.lineTo(x + radius, y + radius);
+        ctx.moveTo(x + radius, y - radius);
+        ctx.lineTo(x - radius, y + radius);
+        ctx.stroke();
+      }
+    }
+  }
+  ctx.restore();
+}
+
 async function refreshMap() {
   const run = ++mapRun;
   mapImage = null;
@@ -262,6 +480,13 @@ async function openCard(next) {
   captures = Object.fromEntries(sides.map((side, index) => [side, nextCaptures[index]]));
   lastPoint = null;
   pick = null;
+  stripeBundle = null;
+  stripeAdopted = null;
+  stripeResult = null;
+  stripeRun += 1;
+  $("stripe-enabled").checked = false;
+  $("stripe-result").textContent = "";
+  $("stripe-measurements").replaceChildren();
   $("point-result").textContent = "在原片上取点，或输入参考原片坐标。";
   $("probe-x").value = next.settings.box.left;
   $("probe-y").value = next.settings.row;
@@ -273,16 +498,32 @@ async function openCard(next) {
   configure();
   $("empty").hidden = true;
   $("desk").hidden = false;
-  await Promise.all([loadMeasurement(), updateList()]);
+  await Promise.all([loadMeasurement(), updateList(), refreshStripeBundle()]);
 }
 
 async function save() {
   const payload = { settings: readSettings(), name: settingsForm.elements.cardName.value, revision: card.revision };
+  const oldBox = card.settings.box;
+  const hadStripeAdoption = !!stripeAdopted;
   card = await api("/cards/" + card.id, {
     method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
   });
   configure();
-  await Promise.all([loadMeasurement(), updateList()]);
+  const boxChanged = !sameBox(oldBox, card.settings.box);
+  stripeResult = null;
+  stripeAdopted = null;
+  $("stripe-enabled").checked = false;
+  $("stripe-result").textContent = "";
+  $("stripe-measurements").replaceChildren();
+  await Promise.all([loadMeasurement(), updateList(), refreshStripeBundle()]);
+  if (!boxChanged && hadStripeAdoption && stripeBundle) {
+    stripeAdopted = stripeBundle;
+    $("stripe-enabled").checked = true;
+    renderStripeBundle();
+    paint();
+  } else if (boxChanged) {
+    $("gesture").textContent = "检查框已更改：已按新框重新选束，请查看纳入线号并点「采用此方向」确认。";
+  }
   if (lastPoint) await probe(lastPoint.reference.x, lastPoint.reference.y);
   notice("已保存并更新当前测读。");
 }
@@ -330,14 +571,23 @@ async function handlePhoto(event, side) {
   const point = nativePoint(event, side);
   const mode = $("click-mode").value;
   const fromRef = side === "reference" ? point : opposite(point);
-  if (mode === "probe" || mode === "row") {
+  const stripeWanted = mode === "stripe" ||
+    (mode === "row" && $("stripe-enabled").checked && !!stripeAdopted);
+  if (mode === "probe" || mode === "row" || mode === "stripe") {
     if (fromRef.x < 0 || fromRef.y < 0 || fromRef.x >= card.sources.reference.width || fromRef.y >= card.sources.reference.height) {
       throw new Error("这个留样像素未配到参考原片。");
+    }
+    if (stripeWanted) {
+      if (!geometryContains(card.settings.box, fromRef.x, fromRef.y)) {
+        throw new Error("墨条束截线点请点在当前检查框内；测读只使用该框中的像素。");
+      }
+      await measureStripe(fromRef.x, fromRef.y);
+      return;
     }
     if (mode === "probe") await probe(fromRef.x, fromRef.y);
     else {
       settingsForm.elements.row.value = fromRef.y;
-      $("gesture").textContent = "已填写横截线 Y = " + fromRef.y + "。保存并测读后生效。";
+      $("gesture").textContent = "已填写普通原行 Y = " + fromRef.y + "。保存并测读后生效。";
     }
     return;
   }
@@ -370,9 +620,46 @@ async function handlePhoto(event, side) {
 $("show-map").addEventListener("change", () => refreshMap().catch((error) => notice(error.message, true)));
 $("click-mode").addEventListener("change", () => {
   pick = null;
-  $("gesture").textContent = "";
+  const mode = $("click-mode").value;
+  if (mode === "row") {
+    // The original row entry is shared: the checkbox decides whether it uses the
+    // adopted stripe normal or the legacy horizontal Y reading.
+    if ($("stripe-enabled").checked && stripeAdopted) {
+      $("gesture").textContent = "墨条束已采用：在当前检查框内点一下，即沿法线垂直测宽和节距。";
+    } else {
+      $("gesture").textContent = "普通原行模式：点击参考原片填写横截线 Y，保存并测读后生效。";
+    }
+  } else if (mode === "stripe") {
+    $("stripe-enabled").checked = true;
+    run(async () => {
+      try {
+        await ensureStripeAdopted(false);
+      } catch (error) {
+        $("stripe-enabled").checked = false;
+        $("click-mode").value = "row";
+        throw error;
+      }
+    });
+  } else {
+    $("gesture").textContent = "";
+  }
   paint();
 });
+$("stripe-refresh").addEventListener("click", () => run(async () => {
+  if (!currentFormBoxMatchesSaved()) await save();
+  else await refreshStripeBundle();
+}));
+$("stripe-adopt").addEventListener("click", () => run(() => ensureStripeAdopted(true)));
+$("stripe-normal").addEventListener("click", () => run(() => ordinaryRowMode()));
+$("stripe-enabled").addEventListener("change", () => run(async () => {
+  try {
+    if ($("stripe-enabled").checked) await ensureStripeAdopted(true);
+    else ordinaryRowMode();
+  } catch (error) {
+    $("stripe-enabled").checked = false;
+    throw error;
+  }
+}));
 for (const side of sides) {
   $("photo-" + side).addEventListener("click", (event) => run(() => handlePhoto(event, side)));
 }

@@ -42,6 +42,39 @@ def marked_image(reference, paired, masks):
     return png(Image.fromarray(layer))
 
 
+def stripe_marked_png(reference, result):
+    """Render measured side pairs and deliberately unmeasurable crossings."""
+    image = Image.fromarray(reference.copy())
+    draw = ImageDraw.Draw(image)
+    width, _ = image.size
+    radius = max(4, min(10, width // 180))
+    line_width = max(2, width // 260)
+    transect = result.get("transect")
+    if transect:
+        draw.line((transect["start"]["x"], transect["start"]["y"],
+                   transect["end"]["x"], transect["end"]["y"]),
+                  fill=(247, 225, 150), width=max(1, line_width // 2))
+    for crossing in result.get("crossings", []):
+        left, right = crossing.get("left"), crossing.get("right")
+        if crossing.get("status") == "measured" and left and right:
+            draw.line((left["x"], left["y"], right["x"], right["y"]),
+                      fill=(230, 169, 136), width=line_width)
+            for side in (left, right):
+                x, y = side["x"], side["y"]
+                draw.ellipse((x - radius, y - radius, x + radius, y + radius),
+                             fill=(252, 246, 220), outline=(123, 47, 36), width=2)
+        elif crossing.get("center"):
+            x, y = crossing["center"]["x"], crossing["center"]["y"]
+            color = ((255, 139, 125)
+                     if crossing.get("status") in {"stuck", "ambiguous", "boundary"}
+                     else (176, 176, 176))
+            draw.line((x - radius, y - radius, x + radius, y + radius),
+                      fill=color, width=line_width)
+            draw.line((x + radius, y - radius, x - radius, y + radius),
+                      fill=color, width=line_width)
+    return png(image)
+
+
 def proof(images, settings, metrics, masks):
     ref = Image.open(BytesIO(marked_image(images["reference"], metrics["overlap"], masks)))
     impression = Image.fromarray(images["impression"])

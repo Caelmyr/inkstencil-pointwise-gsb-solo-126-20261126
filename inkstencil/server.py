@@ -7,9 +7,9 @@ from pathlib import Path
 from flask import Blueprint, jsonify, render_template, request, send_file, url_for
 
 from image_lab import create_app as preparation_app
-from image_lab.validation import Invalid, choice, integer, object_value
+from image_lab.validation import Invalid, choice, integer, number, object_value
 
-from . import analysis, demo, exports, geometry, photo
+from . import analysis, demo, exports, geometry, photo, stripes
 from .store import SIDES, Cards
 
 
@@ -76,6 +76,29 @@ def create_app(directory=None):
         card, images = sources(key)
         result, _ = analysis.report(images, card["settings"])
         try:
+            result["stripe_bundle"] = stripes.find_bundle(
+                images["reference"], card["settings"]["box"], None,
+                card["settings"]["ink_threshold"],
+            )
+        except Exception as error:  # stripe assist must not break legacy reading
+            result["stripe_bundle"] = None
+            result["stripe_bundle_error"] = str(error)
+        stripe_x = request.args.get("stripe_x", request.args.get("x"))
+        stripe_y = request.args.get("stripe_y", request.args.get("y"))
+        if stripe_x is not None and stripe_y is not None:
+            try:
+                width, height = geometry.sizes(card)["reference"]
+                sx = integer(stripe_x, "墨条截线 X", 0, width - 1)
+                sy = integer(stripe_y, "墨条截线 Y", 0, height - 1)
+                result["stripe_measurement"] = stripes.measure_transect(
+                    images["reference"], card["settings"]["box"], sx, sy,
+                    bundle=result["stripe_bundle"], paper_level=None,
+                    threshold=card["settings"]["ink_threshold"], scale=card["settings"]["scale"],
+                )
+            except Exception as error:
+                result["stripe_measurement"] = None
+                result["stripe_measurement_error"] = str(error)
+        try:
             geometry.resolve_cut(card["settings"], geometry.sizes(card))
             cut_ready = True
         except Invalid:
@@ -90,7 +113,101 @@ def create_app(directory=None):
         y = integer(request.args.get("y"), "Y", 0, height - 1)
         settings = card["settings"]
         result = analysis.point(images, settings, analysis.paper_levels(images, settings), x, y)
+        stripe_mode = request.args.get("stripe") in {"1", "true", "yes"} or \
+            request.args.get("mode") in {"stripe", "bundle"}
+        if stripe_mode:
+            angle = optional_angle()
+            if angle is None:
+                angle = settings.get("stripe_angle")
+            bundle = stripes.find_bundle(
+                images["reference"], settings["box"], None,
+                settings["ink_threshold"], angle,
+            ) if angle is not None else None
+            result["stripe"] = stripes.measure_transect(
+                images["reference"], settings["box"], x, y, bundle=bundle,
+                paper_level=None, threshold=settings["ink_threshold"],
+                scale=settings["scale"], adopted_angle=angle,
+            )
         return jsonify(revision=card["revision"], **result)
+
+    def stripe_context(key):
+        card, images = sources(key)
+        return card, images, card["settings"]
+
+    def optional_angle():
+        raw = request.args.get("angle", request.args.get("stripe_angle"))
+        if raw is None or raw == "":
+            return None
+        return number(raw, "墨条束方向", -360.0, 360.0)
+
+    def request_xy(width, height):
+        x_raw = request.args.get("x", request.args.get("px", request.args.get("click_x")))
+        y_raw = request.args.get("y", request.args.get("py", request.args.get("click_y")))
+        point = request.args.get("point")
+        if point and (x_raw is None or y_raw is None):
+            parts = str(point).replace(";", ",").split(",")
+            if len(parts) >= 2:
+                x_raw, y_raw = parts[0].strip(), parts[1].strip()
+        return (integer(x_raw, "X", 0, width - 1),
+                integer(y_raw, "Y", 0, height - 1))
+
+    @api.get("/cards/<key>/stripe-bundle")
+    @api.get("/cards/<key>/stripe-plan")
+    @api.get("/cards/<key>/stripe-direction")
+    @api.get("/cards/<key>/stripes/bundle")
+    @api.get("/cards/<key>/stripe/bundle")
+    @api.get("/cards/<key>/bundle")
+    @api.get("/cards/<key>/mesh-bundle")
+    @api.get("/cards/<key>/stripe")
+    def stripe_bundle(key):
+        card, images, settings = stripe_context(key)
+        angle = optional_angle()
+        if angle is None:
+            angle = settings.get("stripe_angle")
+        bundle = stripes.find_bundle(
+            images["reference"], settings["box"], None,
+            settings["ink_threshold"], angle,
+        )
+        return jsonify(revision=card["revision"], **bundle)
+
+    def calculate_stripe(key):
+        card, images, settings = stripe_context(key)
+        width, height = geometry.sizes(card)["reference"]
+        x, y = request_xy(width, height)
+        angle = optional_angle()
+        if angle is None:
+            angle = settings.get("stripe_angle")
+        bundle = stripes.find_bundle(
+            images["reference"], settings["box"], None,
+            settings["ink_threshold"], angle,
+        ) if angle is not None else None
+        result = stripes.measure_transect(
+            images["reference"], settings["box"], x, y, bundle=bundle,
+            paper_level=None, threshold=settings["ink_threshold"],
+            scale=settings["scale"], adopted_angle=angle,
+        )
+        return card, images, result
+
+    @api.get("/cards/<key>/stripe-measure")
+    @api.get("/cards/<key>/stripe-measurement")
+    @api.get("/cards/<key>/stripe-measurements")
+    @api.get("/cards/<key>/measure-stripe")
+    @api.get("/cards/<key>/mesh-measure")
+    @api.get("/cards/<key>/stripes/measure")
+    @api.get("/cards/<key>/stripes/measurement")
+    @api.get("/cards/<key>/stripe/measure")
+    @api.get("/cards/<key>/stripe-probe")
+    def stripe_measure(key):
+        card, _, result = calculate_stripe(key)
+        return jsonify(revision=card["revision"], **result)
+
+    @api.get("/cards/<key>/stripe-marked.png")
+    @api.get("/cards/<key>/stripes/marked.png")
+    @api.get("/cards/<key>/stripe-overlay.png")
+    def stripe_marked_png(key):
+        _, images, result = calculate_stripe(key)
+        return send_file(BytesIO(exports.stripe_marked_png(images["reference"], result)),
+                         mimetype="image/png", max_age=0)
 
     @api.get("/cards/<key>/map.png")
     def map_png(key):

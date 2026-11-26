@@ -43,6 +43,7 @@
           <label class="compact">取样操作
             <select id="click-mode">
               <option value="probe">对应点读</option><option value="row">取横截线</option>
+              <option value="stripe">墨条束垂直截线</option>
               <option value="align">两张各取一点算位移</option><option value="box">两点设检查框</option>
               <option value="paper">两点取纸底</option><option value="cut">两点设裁样框</option>
             </select>
@@ -66,6 +67,19 @@
           <button type="submit">读取</button>
         </form>
         <p id="point-result">在原片上取点，或输入参考原片坐标。</p>
+      </section>
+      <section class="stripe-lab" aria-label="墨条束方向、条宽和节距">
+        <div class="actions stripe-actions">
+          <strong>细墨条束测宽</strong>
+          <button id="stripe-refresh" type="button">按检查框重新选束</button>
+          <button id="stripe-adopt" class="primary" type="button" disabled>确认并采用此方向</button>
+          <label class="compact"><input type="checkbox" id="stripe-enabled">用「取横截线」点按此束垂直测读</label>
+          <button id="stripe-normal" type="button">切回普通原行</button>
+        </div>
+        <p id="stripe-summary" class="field-note">打开印样卡后，会只在当前检查框内寻找方向相近、有实拍证据的墨条束。</p>
+        <div id="stripe-lines" class="stripe-lines" aria-label="实际纳入的墨条线号"></div>
+        <p id="stripe-result" class="stripe-result" aria-live="polite"></p>
+        <ul id="stripe-measurements" class="stripe-measurements" aria-label="各墨条宽度和到下一道的节距"></ul>
       </section>
     </section>
 

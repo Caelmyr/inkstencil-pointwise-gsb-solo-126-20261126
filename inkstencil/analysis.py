@@ -4,6 +4,24 @@ import numpy as np
 
 from . import geometry
 from .store import SIDES
+from .stripes import find_bundle as stripe_bundle
+from .stripes import measure_transect as stripe_transect
+
+__all__ = ["stripe_bundle", "stripe_transect"]
+
+
+def stripe_report(images, settings, x=None, y=None):
+    """Convenience wrapper used by callers that expect one analysis entry point."""
+    bundle = stripe_bundle(images["reference"], settings["box"], None,
+                           settings["ink_threshold"])
+    if x is None or y is None:
+        return bundle
+    return stripe_transect(images["reference"], settings["box"], x, y,
+                           bundle=bundle, paper_level=None,
+                           threshold=settings["ink_threshold"], scale=settings["scale"])
+
+
+measure_stripes = stripe_report
 
 LUMA = np.array((0.2126, 0.7152, 0.0722), dtype=np.float32)
 
