@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>InkStencil · 丝印留样台</title>
+  <link rel="stylesheet" href="{{ url_for('static',filename='inkstencil.css') }}">
+</head>
+<body>
+<header class="mast">
+  <div class="identity"><span class="imprint" aria-hidden="true"></span><span>InkStencil <small>丝印留样台</small></span></div>
+  <div class="actions mast-actions">
+    <select id="card-list" aria-label="已保存印样"></select>
+    <button id="open-demo" type="button">打开练习</button>
+    <button id="toggle-import" class="primary" type="button" aria-controls="import-panel" aria-expanded="false">导入两张原片</button>
+  </div>
+</header>
+<main>
+  <section id="import-panel" class="panel" hidden>
+    <form id="import-form" class="import">
+      <label>留样名称 <input name="name" maxlength="80" required></label>
+      <label>参考原片 <input name="reference" type="file" accept=".png,.jpg,.jpeg,.bmp,.tiff,.tif,.webp" required></label>
+      <label>留样原片 <input name="impression" type="file" accept=".png,.jpg,.jpeg,.bmp,.tiff,.tif,.webp" required></label>
+      <button type="submit" class="primary">打开并保存</button>
+    </form>
+  </section>
+  <p id="message" role="status" aria-live="polite" hidden></p>
+  <section id="empty" class="empty panel">
+    <div class="empty-mark" aria-hidden="true"></div>
+    <h1>对照同一张图案的两份印样</h1>
+    <p>导入参考和留样的原照，定位对应原像素，检查缺印、溢墨和裁样范围。</p>
+    <button id="empty-demo" type="button" class="primary">打开合成练习</button>
+  </section>
+  <div id="desk" hidden>
+    <div class="workhead">
+      <div><p id="card-kind" class="card-kind"></p><h1 id="card-title"></h1></div>
+      <span id="revision" class="rev"></span>
+    </div>
+    <section class="panel capture-panel" aria-label="原片对照">
+      <div class="panel-header">
+        <h2>原片对照</h2>
+        <div class="actions">
+          <label class="compact">取样操作
+            <select id="click-mode">
+              <option value="probe">对应点读</option><option value="row">取横截线</option>
+              <option value="align">两张各取一点算位移</option><option value="box">两点设检查框</option>
+              <option value="paper">两点取纸底</option><option value="cut">两点设裁样框</option>
+            </select>
+          </label>
+          <label class="compact overlay-toggle"><input type="checkbox" id="show-map"> 缺印 / 溢墨叠色</label>
+        </div>
+      </div>
+      <p id="gesture" class="gesture" aria-live="polite"></p>
+      <div class="captures">
+        {% for name, label in [('reference','参考原片'),('impression','留样原片')] %}
+        <figure>
+          <figcaption><strong>{{label}}</strong><span id="label-{{ name }}"></span></figcaption>
+          <canvas width="1" height="1" id="photo-{{ name }}" tabindex="0" aria-label="{{label}}，位置也可在对应点读下直接输入"></canvas>
+        </figure>
+        {% endfor %}
+      </div>
+      <section class="probe" aria-label="对应点读">
+        <form id="probe-form" class="actions">
+          <strong>对应点读</strong><label class="compact">X <input id="probe-x" type="number" min="0" value="0" required></label>
+          <label class="compact">Y <input id="probe-y" type="number" min="0" value="0" required></label>
+          <button type="submit">读取</button>
+        </form>
+        <p id="point-result">在原片上取点，或输入参考原片坐标。</p>
+      </section>
+    </section>
+
+    <section class="workspace">
+      <form id="settings" class="panel settings" aria-label="检查与裁样设置">
+        <div class="panel-header"><h2>检查与裁样</h2><button type="submit" class="primary">保存并测读</button></div>
+        <div class="settings-inner">
+          <label class="name-field">印样名称<input name="cardName" required maxlength="80"></label>
+          <div class="main-fields">
+            {% for key,label,step in [('dx','位移 X (px)','1'),('dy','位移 Y (px)','1'),('row','参考横截线 Y','1'),('scale','毫米 / px','0.001'),('ink_threshold','墨量阈值','0.01')] %}
+            <label>{{label}}<input name="{{key}}" type="number" step="{{step}}" required></label>
+            {% endfor %}
+          </div>
+          {% for key,label,opened in [('box','检查框',true),('paper_reference','参考纸底',false),('paper_impression','留样纸底',false),('cut','裁样框',true)] %}
+          <details {% if opened %}open{% endif %}>
+            <summary>{{label}}</summary>
+            <div class="box-fields">
+              {% for edge,title in [('left','左'),('top','上'),('right','右界'),('bottom','下界')] %}
+              <label>{{title}}<input name="{{key}}-{{edge}}" type="number" min="0" required></label>
+              {% endfor %}
+            </div>
+          </details>
+          {% endfor %}
+          <p class="field-note">位移从参考原片指向留样，框的右、下界为开区间。</p>
+        </div>
+      </form>
+
+      <section class="panel measurements" aria-label="配对测读">
+        <div class="panel-header"><h2>配对测读</h2><span id="paired-note"></span></div>
+        <div class="measure-inner">
+          <div id="counts" class="counts"></div>
+          <p id="paper-levels" class="field-note"></p>
+          <div class="profile-title"><h3>参考横截线</h3><span class="legend"><span>参考</span><span>留样</span></span></div>
+          <canvas id="profile-chart" width="780" height="174" aria-label="参考与留样纸底归一后的横截线墨量"></canvas>
+          <p id="profile-empty" class="field-note" hidden></p>
+          <div id="loss-runs" aria-label="缺印原段"></div>
+        </div>
+      </section>
+    </section>
+
+    <section class="panel outputs" aria-label="保存成果">
+      <div class="panel-header"><h2>保存成果</h2><span id="cut-note"></span></div>
+      <div class="actions output-actions">
+        <a data-export="line.csv" class="button">原值截线 CSV</a>
+        <a data-export="proof.png" class="button">对照校样 PNG</a>
+        <a data-export="observation.zip" class="button">观察包 ZIP</a>
+        <a id="cut-export" data-export="cut.zip" class="button primary">裁样两张 ZIP</a>
+        <button type="button" data-prepare="reference">参考送照片准备</button>
+        <button type="button" data-prepare="impression">留样送照片准备</button>
+      </div>
+    </section>
+  </div>
+</main>
+<script src="{{ url_for('static',filename='inkstencil.js') }}" defer></script>
+</body>
+</html>
