@@ -80,5 +80,14 @@ class Cards:
             self.commit(self.folder(key), current)
             return current
 
+    def mutate(self, key, revision, change):
+        """Apply one locked, revision-checked change to a card."""
+        with self.lock:
+            current = self.read(key, integer(revision, "工作版本", 1))
+            change(current)
+            current["revision"] += 1
+            self.commit(self.folder(key), current)
+            return current
+
     def photo(self, key, side):
         return self.folder(key) / f"{choice(side, '图像一侧', SIDES)}.png"

@@ -106,6 +106,31 @@
       </section>
     </section>
 
+    <section class="panel reprint" aria-label="补印单">
+      <div class="panel-header"><h2>补印单</h2><span id="reprint-status" class="rev"></span></div>
+      <div class="reprint-inner">
+        <div id="reprint-none" class="reprint-none">
+          <p>按当前缺印原段开单：定位座只有窄条（参考原列 425–430）与宽条（414–443），首末列都算，每单选一只整条压一次，不能挪动。只发补后最长残段不超过 7 个原像素的单。</p>
+          <button id="reprint-plan" type="button" class="primary">开补印单</button>
+        </div>
+        <div id="reprint-order" hidden>
+          <dl class="reprint-facts">
+            <div><dt>条头</dt><dd id="reprint-head"></dd></div>
+            <div><dt>承诺最长残段</dt><dd id="reprint-promised"></dd></div>
+            <div><dt>重压列数</dt><dd id="reprint-overprint"></dd></div>
+            <div><dt>回件实测最长</dt><dd id="reprint-measured"></dd></div>
+          </dl>
+          <div class="actions reprint-actions">
+            <label class="compact">回件卡 <select id="reprint-return-list"></select></label>
+            <button id="reprint-select-return" type="button">选定回件并测读</button>
+            <button id="reprint-confirm" type="button" class="primary">确认本单</button>
+            <button id="reprint-replan" type="button">重新开单</button>
+          </div>
+          <p id="reprint-note" class="field-note"></p>
+        </div>
+      </div>
+    </section>
+
     <section class="panel outputs" aria-label="保存成果">
       <div class="panel-header"><h2>保存成果</h2><span id="cut-note"></span></div>
       <div class="actions output-actions">

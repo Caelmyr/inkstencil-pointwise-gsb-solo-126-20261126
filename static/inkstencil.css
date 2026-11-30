@@ -85,6 +85,19 @@ summary { cursor: pointer; padding: 9px 0; font-size: .86rem; }
 #loss-runs button { padding: 2px 7px; min-height: 24px; color: var(--red); font-size: .74rem; }
 .outputs { margin-top: 13px; }
 .output-actions { padding: 12px 16px; }
+.reprint { margin-top: 13px; }
+.reprint-inner { padding: 13px 16px 14px; display: grid; gap: 12px; }
+.reprint-none { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; }
+.reprint-none p, #reprint-note { font-size: .8rem; color: var(--muted); line-height: 1.5; max-width: 76ch; }
+#reprint-order { display: grid; gap: 12px; }
+.reprint-facts { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 7px; margin: 0; }
+.reprint-facts div { background: var(--soft); border-radius: 7px; padding: 8px 6px 8px 8px; }
+.reprint-facts dt { color: var(--muted); font-size: .7rem; }
+.reprint-facts dd { margin: 4px 0 0; font-size: .95rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#reprint-return-list { max-width: min(240px,52vw); }
+@media(max-width: 570px) {
+  .reprint-facts { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
 @media(max-width: 860px) {
   .workspace { grid-template-columns: 1fr; }
   .import { grid-template-columns: 1fr 1fr; }

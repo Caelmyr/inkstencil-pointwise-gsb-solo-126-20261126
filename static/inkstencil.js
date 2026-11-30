@@ -10,7 +10,9 @@ const statuses = {
   both_ink: "均有墨", both_paper: "均为纸底", loss: "缺印", gain: "溢墨", unobserved: "缺证"
 };
 const labels = { reference: "参考", impression: "留样" };
+const headNames = { narrow: "窄条", wide: "宽条" };
 let card = null;
+let allCards = [];
 let captures = {};
 let measure = null;
 let mapImage = null;
@@ -62,12 +64,14 @@ function image(src) {
 
 async function updateList() {
   const { cards } = await api("/cards");
+  allCards = cards;
   const select = $("card-list");
   select.replaceChildren(new Option("选择保存的印样", ""));
   for (const item of cards) {
     select.add(new Option(item.name + (item.synthetic ? "（合成）" : ""), item.id));
   }
   select.value = card?.id || "";
+  renderReprint();
 }
 
 function configure() {
@@ -249,6 +253,44 @@ async function refreshMap() {
   paint();
 }
 
+function renderReprint() {
+  if (!card) return;
+  const order = card.reprint;
+  $("reprint-none").hidden = !!order;
+  $("reprint-order").hidden = !order;
+  if (!order) {
+    $("reprint-status").textContent = "未开单";
+    return;
+  }
+  const confirmed = order.status === "confirmed";
+  $("reprint-status").textContent = confirmed ? "已确认" : "待核";
+  $("reprint-head").textContent = headNames[order.head] + " · 列 " + order.first_column + "–" + order.last_column;
+  $("reprint-promised").textContent = order.promised_longest + " px";
+  $("reprint-overprint").textContent = order.overprint + " 列";
+  $("reprint-measured").textContent = order.measured_longest == null ? "未测" : order.measured_longest + " px";
+  const select = $("reprint-return-list");
+  select.replaceChildren(new Option("选择今天补过的回件卡", ""));
+  for (const item of allCards) {
+    if (item.id === card.id) continue;
+    select.add(new Option(item.name + (item.synthetic ? "（合成）" : ""), item.id));
+  }
+  select.value = order.return_card || "";
+  $("reprint-confirm").disabled = confirmed || !order.return_card;
+  $("reprint-replan").hidden = confirmed;
+  $("reprint-note").textContent = confirmed
+    ? "回件实测最长缺印未超过承诺，本单已确认。改选回件将回到待核。"
+    : order.return_card
+      ? "回件已测读，实测不超过承诺才可确认；改选回件会回到待核。"
+      : "未选回件，本单待核。回件卡须是另一张今天补过的成对原照卡。";
+}
+
+async function applyReprint(next) {
+  card = next;
+  configure();
+  renderReprint();
+  await loadMeasurement();
+}
+
 async function loadMeasurement() {
   measure = await api(cardURL("/measurement"));
   renderMeasurement();
@@ -413,4 +455,37 @@ for (const button of document.querySelectorAll("[data-prepare]")) {
     location.assign(result.url);
   }));
 }
+async function planOrder() {
+  const data = await api("/cards/" + card.id + "/reprint", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ revision: card.revision })
+  });
+  await applyReprint(data.card);
+  const summary = Object.entries(data.heads)
+    .map(([name, outcome]) => headNames[name] + "残段 " + outcome.longest + " px · 重压 " + outcome.overprint + " 列")
+    .join("，");
+  notice("已开补印单：" + headNames[card.reprint.head] + "。预测 " + summary + "。");
+}
+for (const button of [$("reprint-plan"), $("reprint-replan")]) {
+  button.addEventListener("click", () => run(planOrder));
+}
+$("reprint-select-return").addEventListener("click", () => run(async () => {
+  const returnId = $("reprint-return-list").value;
+  if (!returnId) throw new Error("请先从印样卡列表选择今天补过的回件卡。");
+  const next = await api("/cards/" + card.id + "/reprint/return", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ revision: card.revision, return_card: returnId })
+  });
+  await applyReprint(next);
+  notice("回件已测读：最长缺印 " + next.reprint.measured_longest + " px，本单承诺 " +
+    next.reprint.promised_longest + " px。");
+}));
+$("reprint-confirm").addEventListener("click", () => run(async () => {
+  const next = await api("/cards/" + card.id + "/reprint/confirm", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ revision: card.revision })
+  });
+  await applyReprint(next);
+  notice("回件实测未超过承诺，本单已确认。");
+}));
 updateList().catch((error) => notice(error.message, true));

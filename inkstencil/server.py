@@ -7,9 +7,9 @@ from pathlib import Path
 from flask import Blueprint, jsonify, render_template, request, send_file, url_for
 
 from image_lab import create_app as preparation_app
-from image_lab.validation import Invalid, choice, integer, object_value
+from image_lab.validation import Invalid, choice, identifier, integer, object_value
 
-from . import analysis, demo, exports, geometry, photo
+from . import analysis, demo, exports, geometry, photo, reprint
 from .store import SIDES, Cards
 
 
@@ -70,6 +70,51 @@ def create_app(directory=None):
     def sources(key):
         card, paths = source_files(key)
         return card, {side: photo.pixels(path) for side, path in paths.items()}
+
+    def scanline_rows(card):
+        images = {side: photo.pixels(cards.photo(card["id"], side)) for side in SIDES}
+        papers = analysis.paper_levels(images, card["settings"])
+        return analysis.profile(images, card["settings"], papers)
+
+    def measured_gap(card):
+        """Longest measured loss run on the card's own scanline; a clean run reads zero."""
+        rows = scanline_rows(card)
+        return max((run["count"] for run in analysis.print_runs(rows, card["settings"])), default=0)
+
+    @api.post("/cards/<key>/reprint")
+    def reprint_plan(key):
+        body = object_value(request.get_json(silent=True), "补印单")
+        revision = body.get("revision")
+        card = cards.read(key, revision)
+        order, outcomes = reprint.plan(scanline_rows(card), card["settings"]["row"])
+        updated = cards.mutate(key, revision, lambda current: reprint.place(current, order))
+        return jsonify(card=updated, heads=outcomes), 201
+
+    @api.post("/cards/<key>/reprint/return")
+    def reprint_return(key):
+        body = object_value(request.get_json(silent=True), "回件选择")
+        revision = body.get("revision")
+        return_id = identifier(body.get("return_card"))
+        if return_id == key:
+            raise Invalid("回件卡不能是开单的原卡")
+        cards.read(key, revision)
+        returned = cards.read(return_id)
+        measured = measured_gap(returned)
+        change = lambda current: reprint.select_return(current, return_id, measured, returned["revision"])
+        return jsonify(cards.mutate(key, revision, change))
+
+    @api.post("/cards/<key>/reprint/confirm")
+    def reprint_confirm(key):
+        body = object_value(request.get_json(silent=True), "补印确认")
+        revision = body.get("revision")
+        card = cards.read(key, revision)
+        return_id = reprint.order_of(card).get("return_card")
+        if not return_id:
+            raise Invalid("还没有选定回件卡，本单待核")
+        returned = cards.read(return_id)
+        measured = measured_gap(returned)
+        change = lambda current: reprint.confirm(current, measured, returned["revision"])
+        return jsonify(cards.mutate(key, revision, change))
 
     @api.get("/cards/<key>/measurement")
     def measurement(key):
